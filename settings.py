@@ -5,3 +5,8 @@ MODEL = "gemini-3.5-flash-lite"
 MAX_STEPS = 8          # most times the agent may ask the model per run
 MAX_TRIES = 5          # most times to try one request if we hit the rate limit
 MAX_WAIT_SECONDS = 60  # give up instead of waiting longer than this
+
+# Which Kubernetes cluster the agent looks at. Always named, so it can never
+# look at a different cluster by accident.
+KUBE_CONTEXT = "kind-fixit"
+NAMESPACE = "default"

@@ -21,7 +21,7 @@ class ToolError(Exception):
 
 # ---------- helpers ----------
 
-def run_kubectl(*args):
+def run_kubectl(*args, timeout=10):
     """Run one kubectl command and return its output."""
     command = [
         "kubectl", "--context", settings.KUBE_CONTEXT,
@@ -29,12 +29,12 @@ def run_kubectl(*args):
     ]
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, errors="replace", timeout=10
+            command, capture_output=True, text=True, errors="replace", timeout=timeout
         )
     except FileNotFoundError:
         raise ToolError("kubectl is not installed")
     except subprocess.TimeoutExpired:
-        raise ToolError("kubectl took longer than 10 seconds")
+        raise ToolError(f"kubectl took longer than {timeout} seconds")
     if result.returncode != 0:
         raise ToolError(hide_secrets(result.stderr.strip())[:300])
     return result.stdout

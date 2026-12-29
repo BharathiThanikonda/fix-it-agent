@@ -10,3 +10,6 @@ MAX_WAIT_SECONDS = 60  # give up instead of waiting longer than this
 # look at a different cluster by accident.
 KUBE_CONTEXT = "kind-fixit"
 NAMESPACE = "default"
+
+MAX_FIXES = 1          # most fixes the agent may ask for per run
+FIX_WAIT_SECONDS = 60  # how long to wait for a fix to finish

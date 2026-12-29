@@ -245,12 +245,16 @@ def get_recent_changes(app):
         "current_revision": newest,
         "note": "Only covers the deployment. Kubernetes keeps no history for services.",
     }
-    older = [revision for revision in versions if revision < newest]
+    after = versions[newest]["spec"]["template"]["spec"]
+    # A restart makes a new revision with the same settings, so skip those
+    older = [
+        revision for revision, item in versions.items()
+        if revision < newest and item["spec"]["template"]["spec"] != after
+    ]
     if not older:
-        return {**answer, "changes": "none: this is the first version"}
+        return {**answer, "changes": "none: there is no earlier version with other settings"}
 
     before = versions[max(older)]["spec"]["template"]["spec"]
-    after = versions[newest]["spec"]["template"]["spec"]
     old = {c["name"]: describe_container(c) for c in before["containers"]}
     new = {c["name"]: describe_container(c) for c in after["containers"]}
     changes = [
@@ -263,7 +267,7 @@ def get_recent_changes(app):
         for setting in describe_container({"image": ""})
         if old.get(name, {}).get(setting) != new.get(name, {}).get(setting)
     ]
-    if not changes and before != after:
+    if not changes:
         changes = "something changed that is hidden or not shown by this tool"
     return {**answer, "previous_revision": max(older), "changes": changes}
 

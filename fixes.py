@@ -2,10 +2,11 @@
 
 import json
 import sys
+import termios
 
 import settings
 from tools import (
-    APP_ARGUMENT, ToolError, check_app, get_json, get_recent_changes, get_status, run_kubectl,
+    APP_ARGUMENT, CLIMBING, ToolError, check_app, get_json, get_metrics, get_recent_changes, get_status, run_kubectl,
 )
 
 UNDO = "undo_last_update"
@@ -21,6 +22,7 @@ def ask_human(question):
     if not sys.stdin.isatty():  # no person at the keyboard, so nobody can approve
         print("Nobody is here to approve this, so the answer is no.")
         return False
+    termios.tcflush(sys.stdin, termios.TCIFLUSH)  # forget keys typed before the question
     try:
         return input("Type yes to approve, anything else to refuse: ").strip().lower() == "yes"
     except EOFError:
@@ -88,8 +90,31 @@ def plan_undo(app):
 
 
 def plan_restart(app):
+    if get_json("deployment", app)["spec"]["replicas"] == 0:
+        raise ToolError("blocked: the app is set to 0 pods, so there is nothing to restart")
     lines = [f"restart all pods of '{app}', one at a time", "  settings stay the same"]
     return lines, ["rollout", "restart", f"deployment/{app}"]
+
+
+def describe_memory(app):
+    """Measured memory for the person approving. Blocks the fix if it looks like a leak."""
+    try:
+        pods = get_metrics(app)["pods"]
+    except ToolError as error:
+        return [f"  Measured memory: {error}"]
+    starts = [start for pod in pods if pod["exists_now"] for start in pod["container_starts"]]
+    if sum(start["memory_pattern"] == CLIMBING for start in starts) >= 2:
+        raise ToolError(
+            "blocked: memory kept climbing in at least 2 container starts, which looks like a "
+            "memory leak. A higher limit only delays the next crash. Tell the human the code "
+            "probably has a leak that needs fixing"
+        )
+    lines = ["  Measured memory in MB, oldest to newest (a steady climb suggests a leak):"]
+    for pod in pods:
+        for start in pod["container_starts"]:
+            numbers = " ".join(str(mb) for mb in start["memory_mb_oldest_to_newest"])
+            lines.append(f"    {pod['name']}: {numbers}")
+    return lines
 
 
 def plan_memory(app, memory_mb):
@@ -112,6 +137,7 @@ def plan_memory(app, memory_mb):
         raise ToolError(f"blocked: the limit is {now} now, and it can only be raised")
 
     lines = [f"raise the memory limit of '{app}'", f"  {name}.memory limit: {now} -> {new}Mi"]
+    lines += describe_memory(app)
     return lines, [
         "set", "resources", f"deployment/{app}", f"--containers={name}", f"--limits=memory={new}Mi",
     ]
@@ -166,8 +192,9 @@ class Fixer:
             "description": "Ask the human to approve a fix. It is applied only if they say "
             "yes, then the app is checked. It cannot change services.\n"
             f"{UNDO}: put the deployment back to its previous settings.\n"
-            f"{RESTART}: replace the pods and keep the settings. Only helps if the app is "
-            "stuck, not if a setting is wrong.\n"
+            f"{RESTART}: replace the pods and keep the settings. This gets a frozen or "
+            "stuck app working again now, even if its code needs a real fix later. It does "
+            "not help if a setting is wrong.\n"
             f"{MEMORY}: raise the memory limit of an app that was OOMKilled.",
             "parameters": {
                 "type": "object",

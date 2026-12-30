@@ -1,13 +1,15 @@
 """All the Gemini code lives here.
 
 To switch to another model company, write a new file with the same Chat class
-(ask, send_tool_results, tokens, waited) and change one import in agent.py.
+(ask, send_tool_results, send_last_results, tokens, waited), embed_guides and
+embed_question, and change the imports in agent.py and repair_guides.py.
 """
 
 import os
 import time
 from dataclasses import dataclass, field
 
+import httpx2
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
@@ -40,22 +42,52 @@ class Reply:
     tool_calls: list[ToolCall] = field(default_factory=list)
 
 
+def make_client(timeout_seconds):
+    load_dotenv()
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise ModelError("GEMINI_API_KEY is missing. Add it to the .env file.")
+    return genai.Client(
+        api_key=key,
+        http_options=types.HttpOptions(
+            timeout=timeout_seconds * 1000,  # milliseconds
+            retry_options=types.HttpRetryOptions(attempts=1),  # we retry ourselves
+        ),
+    )
+
+
+def embed(texts):
+    """Turn each text into a vector: a list of numbers that stands for its meaning."""
+    client = make_client(timeout_seconds=20)
+    try:
+        response = client.models.embed_content(
+            model=settings.SEARCH_MODEL,
+            # Each text in its own Content, or Gemini mixes them all into one vector
+            contents=[types.Content(parts=[types.Part.from_text(text=text)]) for text in texts],
+            config=types.EmbedContentConfig(output_dimensionality=settings.VECTOR_SIZE),
+        )
+    except (errors.APIError, httpx2.HTTPError) as error:
+        raise ModelError(f"Gemini search error: {str(error)[:200]}") from error
+    vectors = [item.values or [] for item in response.embeddings or []]
+    if len(vectors) != len(texts) or not all(vectors):
+        raise ModelError("Gemini did not send one vector per text.")
+    return vectors
+
+
+def embed_guides(guides):
+    """Vectors for a list of (title, text). This model wants this exact layout."""
+    return embed([f"title: {title} | text: {text}" for title, text in guides])
+
+
+def embed_question(question):
+    return embed([f"task: search result | query: {question}"])[0]
+
+
 class Chat:
     """One conversation with Gemini. It remembers every message so far."""
 
     def __init__(self, instructions, tools):
-        load_dotenv()
-        key = os.environ.get("GEMINI_API_KEY")
-        if not key:
-            raise ModelError("GEMINI_API_KEY is missing. Add it to the .env file.")
-
-        self.client = genai.Client(
-            api_key=key,
-            http_options=types.HttpOptions(
-                timeout=60_000,  # milliseconds
-                retry_options=types.HttpRetryOptions(attempts=1),  # we retry ourselves
-            ),
-        )
+        self.client = make_client(timeout_seconds=60)
         self.config = types.GenerateContentConfig(
             system_instruction=instructions,
             tools=[types.Tool(function_declarations=[
@@ -79,12 +111,28 @@ class Chat:
 
     def send_tool_results(self, results):
         """Send back a list of (tool_call, result) pairs."""
-        return self._send([
+        return self._send(self._result_parts(results))
+
+    def send_last_results(self, results):
+        """Like send_tool_results, but the model must answer now, without more tools."""
+        self.config.tool_config = types.ToolConfig(
+            function_calling_config=types.FunctionCallingConfig(
+                mode=types.FunctionCallingConfigMode.NONE
+            )
+        )
+        note = types.Part.from_text(
+            text="You have no steps left. Write your final answer now from the evidence you have."
+        )
+        return self._send([*self._result_parts(results), note])
+
+    @staticmethod
+    def _result_parts(results):
+        return [
             types.Part(function_response=types.FunctionResponse(
                 id=call.id, name=call.name, response=result
             ))
             for call, result in results
-        ])
+        ]
 
     def _send(self, parts):
         self.messages.append(types.Content(role="user", parts=parts))

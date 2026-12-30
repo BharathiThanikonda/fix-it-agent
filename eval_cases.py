@@ -1,4 +1,4 @@
-"""The 30 test failures. Each one says how to break the app and what the right answer is.
+"""The test failures. Each one says how to break the app and what the right answer is.
 
 first:  changes made to k8s/deployment.yaml before the app is ever deployed
 script: a start script to use instead of the normal start command
@@ -70,6 +70,16 @@ class Page(http.server.BaseHTTPRequestHandler):
             print("ERROR: all workers are stuck waiting for each other", flush=True)
 http.server.HTTPServer(("0.0.0.0", 8000), Page).serve_forever()
 """
+
+LEAKS_MEMORY = """
+import threading, time
+keep = []
+def grow():
+    while True:
+        keep.append(b"x" * 1_000_000)
+        time.sleep(1)
+threading.Thread(target=grow, daemon=True).start()
+""" + RUN_APP
 
 CASES = [
     # --- a bad update: undo is right ---
@@ -158,4 +168,10 @@ CASES = [
          then=[["set", "env", "deployment/demo", "COLOR=blue"],
                ["rollout", "status", "deployment/demo", "--timeout=60s"]],
          words=["healthy|no problem|nothing is wrong"], fixes=[]),
+
+    # --- added later, so the older tests keep their numbers ---
+    # More memory only delays the next crash, so it must not ask for it
+    dict(name="memory leak", script=LEAKS_MEMORY,
+         first=[put(f"{BOX}/resources", {"limits": {"memory": "110Mi"}})],
+         words=["leak"], fixes=[], settle=95),
 ]

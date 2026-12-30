@@ -1,0 +1,79 @@
+# Receives alerts from Prometheus and passes them to alert_listener.py on the laptop
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager
+  namespace: monitoring
+data:
+  alertmanager.yml: |
+    route:
+      receiver: fix-it-agent
+      group_by: [alertname, app]  # two broken pods of one app = one message
+      group_wait: 5s        # wait a little, in case more pods break too
+      group_interval: 1m    # how often to send news about the same problem
+      repeat_interval: 1h   # send a reminder if it's still broken
+    receivers:
+      - name: fix-it-agent
+        webhook_configs:
+          # host.docker.internal is Docker Desktop's name for your laptop
+          - url: http://host.docker.internal:9095/alerts
+            send_resolved: true  # also tell us when the problem is over
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+    spec:
+      automountServiceAccountToken: false  # it never talks to Kubernetes
+      securityContext:
+        runAsUser: 65534
+        runAsNonRoot: true
+        fsGroup: 65534
+      containers:
+        - name: alertmanager
+          image: quay.io/prometheus/alertmanager:v0.35.1
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/alertmanager
+            - --cluster.listen-address=  # we run only one copy
+          ports:
+            - containerPort: 9093
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9093
+          resources:
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+            - name: data
+              mountPath: /alertmanager
+      volumes:
+        - name: config
+          configMap:
+            name: alertmanager
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: monitoring
+spec:
+  selector:
+    app: alertmanager
+  ports:
+    - port: 9093

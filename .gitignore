@@ -3,5 +3,8 @@ __pycache__/
 .env
 *Zone.Identifier
 PROGRESS.md
+k8s/failures.md
 eval_results/
+guide_vectors.json
+guide_vectors.*.tmp
 traces/

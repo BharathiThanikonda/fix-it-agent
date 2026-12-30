@@ -1,0 +1,144 @@
+# Collects numbers every 15 seconds and keeps them for 2 days
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: monitoring
+---
+# Read-only: find the nodes and read their numbers
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fixit-prometheus
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fixit-prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fixit-prometheus
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s  # how often to check the alert rules
+    rule_files:
+      - alerts.yml
+    alerting:
+      alertmanagers:  # where to send alerts that fire
+        - static_configs:
+            - targets: ["alertmanager:9093"]
+    scrape_configs:
+      # Pods ready, restarts and so on
+      - job_name: kubernetes-state
+        honor_labels: true
+        static_configs:
+          - targets: ["kube-state-metrics:8080"]
+
+      # Memory and CPU of every container, measured by the node
+      - job_name: containers
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config:
+          insecure_skip_verify: true  # kind nodes use home-made certificates. Not for production
+        kubernetes_sd_configs:
+          - role: node
+        metric_relabel_configs:  # keep only what we use, to save memory
+          - source_labels: [__name__]
+            regex: container_memory_working_set_bytes|container_cpu_usage_seconds_total
+            action: keep
+
+  alerts.yml: |
+    groups:
+      - name: demo
+        rules:
+          - alert: DemoPodNotReady
+            # "ready" is 1 for a pod that can take requests, and 0 for one that can't
+            expr: kube_pod_status_ready{namespace="default", pod=~"demo-.*", condition="true"} == 0
+            for: 1m  # ignore short gaps, such as a normal restart
+            labels:
+              app: demo  # tells the agent which app to look at
+            annotations:
+              summary: "A pod of the app 'demo' has not been ready for 1 minute: {{ $labels.pod }}"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      serviceAccountName: prometheus
+      securityContext:
+        runAsUser: 65534
+        runAsNonRoot: true
+        fsGroup: 65534
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v3.17.0
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=2d
+          ports:
+            - containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+          resources:
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus
+        - name: data
+          emptyDir: {}  # the numbers are lost if the pod is replaced. Fine for learning
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - port: 9090

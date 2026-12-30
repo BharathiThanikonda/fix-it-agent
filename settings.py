@@ -2,6 +2,11 @@
 
 MODEL = "gemini-3.5-flash-lite"
 
+# Turns text into numbers, to search the repair guides by meaning
+SEARCH_MODEL = "gemini-embedding-2"
+VECTOR_SIZE = 768      # numbers per text
+GUIDES_TO_SHOW = 2     # best guides given to the agent
+
 MAX_STEPS = 8          # most times the agent may ask the model per run
 MAX_TRIES = 5          # most times to try one request if we hit the rate limit
 MAX_WAIT_SECONDS = 60  # give up instead of waiting longer than this
@@ -14,3 +19,7 @@ NAMESPACE = "default"
 MAX_FIXES = 1          # most fixes the agent may ask for per run
 MAX_MEMORY_MB = 256    # the agent can never set a memory limit above this
 FIX_WAIT_SECONDS = 60  # how long to wait for a fix to finish
+
+PROMETHEUS = "/api/v1/namespaces/monitoring/services/prometheus:9090/proxy"
+
+ALERT_PORT = 9095      # where alert_listener.py waits. Also set in k8s/monitoring/alertmanager.yaml

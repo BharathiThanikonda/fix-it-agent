@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import subprocess
+from urllib.parse import quote
 
 import settings
 
@@ -13,6 +14,11 @@ MAX_LOG_LINES = 50
 MAX_LOG_CHARS = 3000
 MAX_WARNINGS = 10
 MAX_OTHER_EVENTS = 5
+MAX_MINUTES = 60
+MAX_METRIC_PODS = 5
+MAX_POINTS = 8
+MB = 1024**2
+CLIMBING = "kept climbing to the end, typical of a memory leak"
 
 
 class ToolError(Exception):
@@ -144,6 +150,23 @@ def visit_app(app):
         return f"failed: {error}"
 
 
+def visit_pod(pod):
+    """Open the health page of one pod directly, to see how it fails."""
+    name = pod["metadata"]["name"]
+    ports = pod["spec"]["containers"][0].get("ports")
+    if not ports:
+        return {"pod": name, "result": "not tried: its port is not in the settings"}
+    path = f"/api/v1/namespaces/{settings.NAMESPACE}/pods/{name}:{ports[0]['containerPort']}/proxy/health"
+    try:
+        run_kubectl("get", "--raw", path, timeout=4)
+        result = "answered"
+    except ToolError as error:
+        result = f"failed: {error}"
+        if "took longer" in result:
+            result = "no answer, but no refusal either: the app is running but frozen or very slow"
+    return {"pod": name, "result": result}
+
+
 def get_status(app):
     """Deployment, pods, and whether the app answers through its service."""
     check_app(app)
@@ -155,15 +178,22 @@ def get_status(app):
         for endpoint in item.get("endpoints") or []
         if endpoint.get("conditions", {}).get("ready")
     )
-    return {
+    items = get_pods(app)
+    pods = [describe_pod(item) for item in items]
+    status = {
         "app": app,
         "pods_wanted": deployment["spec"]["replicas"],
         "pods_ready": deployment["status"].get("readyReplicas", 0),
         "pods_on_newest_version": deployment["status"].get("updatedReplicas", 0),
         "pods_listed_in_service": listed,
         "visit_through_service": visit_app(app),
-        "pods": [describe_pod(pod) for pod in get_pods(app)],
+        "pods": pods,
     }
+    for item, pod in zip(items, pods):
+        if pod["status"] == "Running" and not pod["ready"]:
+            status["visit_to_one_unready_pod"] = visit_pod(item)
+            break
+    return status
 
 
 def get_logs(app, pod=None, previous=False, lines=20):
@@ -296,6 +326,91 @@ def get_recent_changes(app):
     return {**answer, "previous_revision": max(older), "changes": changes}
 
 
+def ask_prometheus(metric, app, minutes, extra=""):
+    """Every saved number of one metric for this app's pods: [(labels, [(time, value)])]."""
+    pods = f"{app}-[a-z0-9]+-[a-z0-9]+"  # how a deployment names its pods
+    query = f'{metric}{{namespace="{settings.NAMESPACE}",pod=~"{pods}"{extra}}}[{minutes}m]'
+    path = f"{settings.PROMETHEUS}/api/v1/query?query={quote(query)}"
+    try:
+        answer = json.loads(run_kubectl("get", "--raw", path))
+    except ToolError as error:
+        raise ToolError(f"could not read from Prometheus: {error}")
+    return [
+        (item["metric"], [(time, float(value)) for time, value in item["values"]])
+        for item in answer["data"]["result"]
+    ]
+
+
+def pick_points(points):
+    """A few points spread evenly over the list, always with the first and last."""
+    if len(points) <= MAX_POINTS:
+        return points
+    gap = (len(points) - 1) / (MAX_POINTS - 1)
+    return [points[round(i * gap)] for i in range(MAX_POINTS)]
+
+
+def memory_pattern(points):
+    """Say whether memory was still climbing at the end, or had settled."""
+    if len(points) < 3:
+        return "too few measurements to tell"
+    _, middle = points[len(points) // 2]
+    _, last = points[-1]
+    # A starting app also climbs, but it settles before the second half
+    if last > 1.1 * middle and last == max(value for _, value in points):
+        return CLIMBING
+    return "settled"
+
+
+def get_metrics(app, minutes=15):
+    """How much memory and CPU each pod used over time, from Prometheus."""
+    check_app(app)
+    minutes = max(1, min(int(minutes), MAX_MINUTES))
+    memory = ask_prometheus("container_memory_working_set_bytes", app, minutes, ',container!=""')
+    cpu = ask_prometheus("container_cpu_usage_seconds_total", app, minutes, ',container!=""')
+    limits = {
+        labels["pod"]: points[-1][1]
+        for labels, points in ask_prometheus(
+            "kube_pod_container_resource_limits", app, minutes, ',resource="memory"')
+    }
+    if not memory:
+        raise ToolError(
+            f"no numbers for '{app}' in the last {minutes} minutes. Its containers may never "
+            "have started, or stopped too fast to be measured"
+        )
+
+    # A restarted container is measured separately, so each start gets its own line
+    cpu_points = {labels["id"]: points for labels, points in cpu}
+    starts = {}
+    for labels, points in sorted(memory, key=lambda item: item[1][0][0]):
+        used = cpu_points.get(labels["id"], [])
+        seconds = used[-1][0] - used[0][0] if used else 0
+        starts.setdefault(labels["pod"], []).append({
+            "measured_for_seconds": round(points[-1][0] - points[0][0]),
+            "memory_mb_oldest_to_newest": [round(value / MB) for _, value in pick_points(points)],
+            "memory_pattern": memory_pattern(points),
+            "highest_memory_mb": round(max(value for _, value in points) / MB),
+            "cpu_percent_of_one_core":
+                round(100 * (used[-1][1] - used[0][1]) / seconds, 1) if seconds else None,
+        })
+
+    running = {pod["metadata"]["name"] for pod in get_pods(app)}
+    existing_first = sorted(starts, key=lambda pod: pod not in running)
+    return {
+        "app": app,
+        "minutes": minutes,
+        "note": "Measured every 15 seconds, so a quick jump just before a crash can be missed.",
+        "pods": [
+            {
+                "name": pod,
+                "exists_now": pod in running,
+                "memory_limit_mb": round(limits[pod] / MB) if pod in limits else None,
+                "container_starts": starts[pod][-3:],
+            }
+            for pod in existing_first[:MAX_METRIC_PODS]
+        ],
+    }
+
+
 # ---------- the menu the AI model sees ----------
 
 APP_ARGUMENT = {"type": "string", "description": "The app's name"}
@@ -342,7 +457,28 @@ TOOLS = [
         get_recent_changes,
         "See what the last update to the deployment changed.",
     ),
+    make_tool(
+        get_metrics,
+        "See how much memory and CPU each pod used over time, next to its memory "
+        "limit. Use it for memory or speed problems, and before choosing a memory "
+        "limit. Memory that keeps climbing until a restart suggests a leak, which a "
+        "higher limit only delays.",
+        minutes={"type": "integer", "description": f"How far back, 1 to {MAX_MINUTES}. Default 15."},
+    ),
 ]
+
+
+def run_tool(name, args, tools):
+    """Run a tool by name. Mistakes come back as errors, so the model can read them."""
+    tool = next((t for t in tools if t["name"] == name), None)
+    if tool is None:
+        return {"error": f"there is no tool called '{name}'"}
+    try:
+        return tool["function"](**args)
+    except ToolError as error:
+        return {"error": str(error)}
+    except (TypeError, ValueError) as error:
+        return {"error": f"wrong arguments: {error}"}
 
 
 if __name__ == "__main__":

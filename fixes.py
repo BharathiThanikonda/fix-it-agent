@@ -33,16 +33,6 @@ def one_line(text):
     return " ".join(plain.split())[:300]
 
 
-def app_answers(app):
-    """Visit the app's health page through its service, like a user would."""
-    path = f"/api/v1/namespaces/{settings.NAMESPACE}/services/{app}:80/proxy/health"
-    try:
-        run_kubectl("get", "--raw", path)
-        return True
-    except ToolError:
-        return False
-
-
 def check_result(app):
     """Wait for the change to finish, then check the app really works."""
     wait = settings.FIX_WAIT_SECONDS
@@ -51,10 +41,10 @@ def check_result(app):
         finished = True
     except ToolError:
         finished = False
-    answers = app_answers(app)
     status = get_status(app)
+    answers = status["visit_through_service"] == "answered"
     return {
-        "fixed": finished and answers and status["pods_the_service_can_reach"] > 0,
+        "fixed": finished and answers,
         "update_finished": finished,
         "health_page_answers": answers,
         "status": status,
@@ -73,9 +63,11 @@ def memory_in_mb(text):
 # Each plan checks that the fix makes sense, using facts from Kubernetes.
 
 def plan_undo(app):
-    # If the newest version runs fine, going back can't help and may do harm
+    # If the newest version runs fine, going back can't help and may do harm.
+    # Pods that keep restarting look ready in between, so ready alone isn't enough.
     status = get_status(app)
-    if status["pods_ready"] == status["pods_on_newest_version"] == status["pods_wanted"]:
+    all_ready = status["pods_ready"] == status["pods_on_newest_version"] == status["pods_wanted"]
+    if all_ready and not any(pod["restarts"] for pod in status["pods"]):
         raise ToolError(
             "blocked: all pods of the newest version are healthy, so the last update "
             "is not the problem. Suggest a fix for the human to do instead."

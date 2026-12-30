@@ -101,6 +101,7 @@ def describe_container(container):
         "command": hide_secrets(shlex.join(command)) or "(default from the image)",
         "ports": [port["containerPort"] for port in container.get("ports", [])],
         "env": {env["name"]: describe_env(env) for env in container.get("env", [])},
+        "env_from": hide_secrets(json.dumps(container.get("envFrom", []))),
         "resources": container.get("resources", {}),
         "readiness_check": describe_probe(container.get("readinessProbe")),
         "liveness_check": describe_probe(container.get("livenessProbe")),
@@ -132,12 +133,23 @@ def describe_pod(pod):
     }
 
 
+def visit_app(app):
+    """Open the app's health page through its service, like a user would."""
+    try:
+        port = get_json("service", app)["spec"]["ports"][0]["port"]
+        path = f"/api/v1/namespaces/{settings.NAMESPACE}/services/{app}:{port}/proxy/health"
+        run_kubectl("get", "--raw", path, "--request-timeout=5s")
+        return "answered"
+    except ToolError as error:
+        return f"failed: {error}"
+
+
 def get_status(app):
-    """Deployment, pods, and how many pods the service can reach."""
+    """Deployment, pods, and whether the app answers through its service."""
     check_app(app)
     deployment = get_json("deployment", app)
     slices = get_json("endpointslices", "-l", f"kubernetes.io/service-name={app}")["items"]
-    reachable = sum(
+    listed = sum(
         1
         for item in slices
         for endpoint in item.get("endpoints") or []
@@ -148,7 +160,8 @@ def get_status(app):
         "pods_wanted": deployment["spec"]["replicas"],
         "pods_ready": deployment["status"].get("readyReplicas", 0),
         "pods_on_newest_version": deployment["status"].get("updatedReplicas", 0),
-        "pods_the_service_can_reach": reachable,
+        "pods_listed_in_service": listed,
+        "visit_through_service": visit_app(app),
         "pods": [describe_pod(pod) for pod in get_pods(app)],
     }
 
@@ -213,6 +226,7 @@ def get_config(app):
     config = {
         "app": app,
         "pod_labels": template["metadata"].get("labels", {}),
+        "node_selector": template["spec"].get("nodeSelector", {}),
         "containers": {c["name"]: describe_container(c) for c in template["spec"]["containers"]},
     }
     try:
@@ -267,6 +281,16 @@ def get_recent_changes(app):
         for setting in describe_container({"image": ""})
         if old.get(name, {}).get(setting) != new.get(name, {}).get(setting)
     ]
+    # Settings of the whole pod, such as which node it needs
+    changes += [
+        {
+            "setting": f"pod.{setting}",
+            "before": hide_secrets(json.dumps(before.get(setting)))[:300],
+            "after": hide_secrets(json.dumps(after.get(setting)))[:300],
+        }
+        for setting in sorted(before.keys() | after.keys())
+        if setting != "containers" and before.get(setting) != after.get(setting)
+    ]
     if not changes:
         changes = "something changed that is hidden or not shown by this tool"
     return {**answer, "previous_revision": max(older), "changes": changes}
@@ -294,7 +318,8 @@ TOOLS = [
     make_tool(
         get_status,
         "See how many pods are ready, each pod's status, restarts and last exit, "
-        "and how many pods the service can reach.",
+        "how many pods the service has on its list, and whether the app really "
+        "answers when visited through the service.",
     ),
     make_tool(
         get_logs,

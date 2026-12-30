@@ -1,7 +1,7 @@
 """All the Gemini code lives here.
 
 To switch to another model company, write a new file with the same Chat class
-(ask, send_tool_results, tokens) and change one import in agent.py.
+(ask, send_tool_results, tokens, waited) and change one import in agent.py.
 """
 
 import os
@@ -71,6 +71,7 @@ class Chat:
         )
         self.messages = []
         self.tokens = {"input": 0, "output": 0, "thinking": 0, "total": 0}
+        self.waited = 0  # seconds spent waiting because of rate limits or overload
 
     def ask(self, text):
         """Send a normal message."""
@@ -126,6 +127,7 @@ class Chat:
                     ) from error
                 print(f"{problem}. Waiting {wait:.0f} seconds...")
                 time.sleep(wait)
+                self.waited += wait
 
         raise ModelError("MAX_TRIES in settings.py must be at least 1.")
 

@@ -3,3 +3,5 @@ __pycache__/
 .env
 *Zone.Identifier
 PROGRESS.md
+eval_results/
+traces/

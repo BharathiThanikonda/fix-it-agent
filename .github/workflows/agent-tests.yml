@@ -1,0 +1,76 @@
+# Runs real agent tests, only when someone presses "Run workflow" in the Actions tab.
+# Uses about 5 Gemini requests per test, from the same 500 a day as on the laptop
+name: Agent tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: Test numbers, with spaces between them
+        default: "1 21 29 31"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: agent-tests  # one run at a time, because they share the request limit
+
+jobs:
+  agent:
+    name: Agent tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check the test numbers
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          if ! [[ "$TESTS" =~ ^[0-9]+( [0-9]+)*$ ]]; then
+            echo "Use numbers with spaces between them, such as: 1 21 29 31"
+            exit 1
+          fi
+      - name: Check that the Gemini key is there
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "Add the key first: gh secret set GEMINI_API_KEY"
+            exit 1
+          fi
+      - name: Get the code
+        uses: actions/checkout@v7
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-agent.txt
+      - name: Install packages
+        run: pip install -r requirements-agent.txt
+      - name: Create a small cluster
+        run: kind create cluster --name fixit --image kindest/node:v1.34.11 --wait 120s
+      - name: Build the demo app and load it into the cluster
+        run: |
+          docker build --tag demo-app:v1 .
+          kind load docker-image demo-app:v1 --name fixit
+      - name: Start Prometheus, which get_metrics needs
+        run: |
+          kubectl apply -f k8s/monitoring/kube-state-metrics.yaml
+          kubectl apply -f k8s/monitoring/prometheus.yaml
+          kubectl -n monitoring rollout status deployment/kube-state-metrics --timeout=180s
+          kubectl -n monitoring rollout status deployment/prometheus --timeout=180s
+      - name: Run the agent tests
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}  # only this step and the check above see the key
+          TESTS: ${{ inputs.tests }}
+        run: |
+          read -ra numbers <<< "$TESTS"
+          python -u run_evals.py "${numbers[@]}"
+      - name: Keep the full answers for a week
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: answers
+          path: eval_results/
+          if-no-files-found: ignore
+          retention-days: 7

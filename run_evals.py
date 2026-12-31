@@ -149,6 +149,8 @@ def mark(passed):
 
 def main():
     numbers = [int(text) for text in sys.argv[1:]] or list(range(1, len(CASES) + 1))
+    if not all(1 <= number <= len(CASES) for number in numbers):
+        sys.exit(f"Test numbers go from 1 to {len(CASES)}")
     results = []
     print(f"Model: {settings.MODEL}. Running {len(numbers)} tests, {AT_ONCE} at a time.\n")
     print(f"{'#':>2}  {'test':<38} {'cause':<6} {'action':<7} asked for")
@@ -179,6 +181,8 @@ def main():
         print(f"Tokens: {sum(r['tokens'] for r in scored)} in total, "
               f"{sum(r['tokens'] for r in scored) // total} per test")
     print(f"Full answers: {file}")
+    if any(r["error"] or not (r["cause"] and r["action"]) for r in results):
+        sys.exit(1)  # tells GitHub Actions that something failed
 
 
 if __name__ == "__main__":

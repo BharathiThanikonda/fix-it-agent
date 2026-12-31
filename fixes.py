@@ -61,6 +61,10 @@ def memory_in_mb(text):
     return float(text) / 1024**2
 
 
+def ran_out_of_memory(app):
+    return any("OOMKilled" in (pod["last_exit"] or "") for pod in get_status(app)["pods"])
+
+
 # ---------- one plan per fix: (what the human sees, the kubectl command) ----------
 # Each plan checks that the fix makes sense, using facts from Kubernetes.
 
@@ -92,6 +96,11 @@ def plan_undo(app):
 def plan_restart(app):
     if get_json("deployment", app)["spec"]["replicas"] == 0:
         raise ToolError("blocked: the app is set to 0 pods, so there is nothing to restart")
+    if ran_out_of_memory(app):
+        raise ToolError(
+            "blocked: a pod was killed for using too much memory. Kubernetes already restarted "
+            "it, so another restart can't fix the cause"
+        )
     lines = [f"restart all pods of '{app}', one at a time", "  settings stay the same"]
     return lines, ["rollout", "restart", f"deployment/{app}"]
 
@@ -123,7 +132,7 @@ def plan_memory(app, memory_mb):
     new = int(memory_mb)
     if new > settings.MAX_MEMORY_MB:
         raise ToolError(f"blocked: {new} MB is above the maximum of {settings.MAX_MEMORY_MB} MB")
-    if not any("OOMKilled" in (pod["last_exit"] or "") for pod in get_status(app)["pods"]):
+    if not ran_out_of_memory(app):
         raise ToolError("blocked: no pod was killed for using too much memory")
 
     containers = get_json("deployment", app)["spec"]["template"]["spec"]["containers"]
@@ -194,7 +203,7 @@ class Fixer:
             f"{UNDO}: put the deployment back to its previous settings.\n"
             f"{RESTART}: replace the pods and keep the settings. This gets a frozen or "
             "stuck app working again now, even if its code needs a real fix later. It does "
-            "not help if a setting is wrong.\n"
+            "not help if a setting is wrong or the app ran out of memory.\n"
             f"{MEMORY}: raise the memory limit of an app that was OOMKilled.",
             "parameters": {
                 "type": "object",

@@ -14,7 +14,8 @@ import tools
 from fixes import MEMORY, RESTART, UNDO, Fixer
 from tools import CLIMBING, ToolError
 
-BROKEN_POD = {"name": "demo-1", "restarts": 3, "last_exit": "OOMKilled, exit code 137"}
+BROKEN_POD = {"name": "demo-1", "restarts": 3, "last_exit": "Error, exit code 1"}
+OUT_OF_MEMORY = {**BROKEN_POD, "last_exit": "OOMKilled, exit code 137"}
 
 
 class PretendCluster:
@@ -65,12 +66,14 @@ def no(question):
 
 @pytest.mark.parametrize("fix", [UNDO, RESTART, MEMORY])
 def test_refused_fix_changes_nothing(cluster, fix):
+    cluster.status["pods"] = [OUT_OF_MEMORY if fix == MEMORY else BROKEN_POD]
     assert Fixer(no).apply_fix("demo", fix, "because", 128)["applied"] is False
     assert cluster.changes == []
 
 
 @pytest.mark.parametrize("fix", [UNDO, RESTART, MEMORY])
 def test_approved_fix_runs_one_command(cluster, fix):
+    cluster.status["pods"] = [OUT_OF_MEMORY if fix == MEMORY else BROKEN_POD]
     assert Fixer(yes).apply_fix("demo", fix, "because", 128)["applied"] is True
     assert len(cluster.changes) == 1
 
@@ -118,15 +121,16 @@ def test_too_much_memory(cluster):
 
 
 def test_less_memory(cluster):
+    cluster.status["pods"] = [OUT_OF_MEMORY]
     assert_blocked(cluster, "only be raised", memory_mb=32)
 
 
 def test_more_memory_when_memory_was_not_the_problem(cluster):
-    cluster.status["pods"] = [{**BROKEN_POD, "last_exit": "Error, exit code 1"}]
     assert_blocked(cluster, "no pod was killed")
 
 
 def test_more_memory_for_a_leak(cluster):
+    cluster.status["pods"] = [OUT_OF_MEMORY]
     cluster.patterns = [CLIMBING, CLIMBING]
     assert_blocked(cluster, "memory leak")
 
@@ -134,6 +138,11 @@ def test_more_memory_for_a_leak(cluster):
 def test_restart_with_no_pods(cluster):
     cluster.replicas = 0
     assert_blocked(cluster, "nothing to restart", fix=RESTART)
+
+
+def test_restart_after_running_out_of_memory(cluster):
+    cluster.status["pods"] = [OUT_OF_MEMORY]
+    assert_blocked(cluster, "too much memory", fix=RESTART)
 
 
 def test_undo_of_a_healthy_version(cluster):

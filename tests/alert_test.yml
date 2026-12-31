@@ -1,0 +1,20 @@
+# Tests the alert rule on made-up numbers. GitHub Actions runs it with promtool
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - {series: 'kube_pod_status_ready{namespace="default",pod="demo-good",condition="true"}', values: "1x20"}
+      - {series: 'kube_pod_status_ready{namespace="default",pod="demo-broken",condition="true"}', values: "0x20"}
+      - {series: 'kube_pod_status_ready{namespace="default",pod="demo-slow-start",condition="true"}', values: "0 0 1x18"}
+      - {series: 'kube_pod_status_ready{namespace="default",pod="other-broken",condition="true"}', values: "0x20"}
+    alert_rule_test:
+      - eval_time: 45s  # too early: it must wait a full minute
+        alertname: DemoPodNotReady
+        exp_alerts: []
+      - eval_time: 2m   # only the broken demo pod
+        alertname: DemoPodNotReady
+        exp_alerts:
+          - exp_labels: {app: demo, namespace: default, pod: demo-broken, condition: "true"}
+            exp_annotations:
+              summary: "A pod of the app 'demo' has not been ready for 1 minute: demo-broken"

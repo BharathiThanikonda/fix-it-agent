@@ -1,0 +1,64 @@
+# Quick checks on every push. They use no AI model, no cluster and no keys
+name: Quick checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:  # adds a "Run workflow" button
+
+permissions:
+  contents: read  # it may read the code and nothing else
+
+jobs:
+  code:
+    name: Safety rules and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install packages
+        run: pip install -r requirements-dev.txt
+      - name: Check the safety rules
+        run: python -m pytest
+      - name: Check the types
+        run: pyright ./*.py
+
+  alerts:
+    name: Alert rule
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+      - name: Test the alert rule on made-up numbers
+        run: |
+          pip install --quiet pyyaml==6.0.5
+          mkdir alert-check
+          python tests/get_alert_rules.py > alert-check/alerts.yml
+          cp tests/alert_test.yml alert-check/
+          docker run --rm --volume "$PWD/alert-check:/work:ro" --workdir /work \
+            --entrypoint promtool quay.io/prometheus/prometheus:v3.17.0 test rules alert_test.yml
+
+  image:
+    name: Demo app image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build --tag demo-app:check .
+      - name: Start it and open its health page
+        run: |
+          docker run --detach --name demo-check --publish 8000:8000 demo-app:check
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8000/health
+      - name: Show the app's logs if something failed
+        if: failure()
+        run: docker logs demo-check

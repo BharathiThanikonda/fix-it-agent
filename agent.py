@@ -6,7 +6,7 @@ import settings
 from fixes import Fixer, ask_human
 from llm_gemini import Chat, ModelError
 from repair_guides import GUIDES_TOOL
-from tools import TOOLS, hide_secrets, run_tool
+from tools import TOOLS, ToolError, check_login, hide_secrets, run_tool
 from tracing import Trace
 
 INSTRUCTIONS = """
@@ -54,6 +54,7 @@ def ask_model(trace, chat, send, message):
 
 def investigate(alert, ask=ask_human):
     """The agent loop: think, use tools, read the results, repeat."""
+    check_login()  # before we spend any model requests
     trace = Trace(alert=hide_secrets(alert), model=settings.MODEL, namespace=settings.NAMESPACE)
     outcome = "stopped by an error"
 
@@ -99,5 +100,5 @@ if __name__ == "__main__":
     alert = " ".join(sys.argv[1:]) or "The app 'demo' may be broken. Please check it."
     try:
         print(investigate(alert))
-    except ModelError as error:
+    except (ModelError, ToolError) as error:
         sys.exit(f"Could not finish: {error}")

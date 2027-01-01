@@ -19,6 +19,7 @@ MAX_METRIC_PODS = 5
 MAX_POINTS = 8
 MB = 1024**2
 CLIMBING = "kept climbing to the end, typical of a memory leak"
+NEW_LOGIN = "A person must run: .venv/bin/python make_login.py"
 
 
 class ToolError(Exception):
@@ -28,22 +29,35 @@ class ToolError(Exception):
 # ---------- helpers ----------
 
 def run_kubectl(*args, timeout=10):
-    """Run one kubectl command and return its output."""
+    """Run one kubectl command as the agent's own account, and return its output."""
+    # Without this file we stop. We never use your own login instead
+    if not settings.AGENT_LOGIN.exists():
+        raise ToolError(f"The agent has no login file. {NEW_LOGIN}")
     command = [
-        "kubectl", "--context", settings.KUBE_CONTEXT,
+        "kubectl", "--kubeconfig", str(settings.AGENT_LOGIN), "--context", settings.AGENT_CONTEXT,
         "--namespace", settings.NAMESPACE, *args,
     ]
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, errors="replace", timeout=timeout
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=timeout,
         )
     except FileNotFoundError:
         raise ToolError("kubectl is not installed")
     except subprocess.TimeoutExpired:
         raise ToolError(f"kubectl took longer than {timeout} seconds")
     if result.returncode != 0:
+        if "Unauthorized" in result.stderr or "must be logged in" in result.stderr:
+            raise ToolError(f"The agent's login has expired. {NEW_LOGIN}")
         raise ToolError(hide_secrets(result.stderr.strip())[:300])
     return result.stdout
+
+
+def check_login():
+    """Stop unless we are logged in as the agent's own limited account."""
+    user = json.loads(run_kubectl("auth", "whoami", "-o", "json"))["status"]["userInfo"]["username"]
+    if user != f"system:serviceaccount:{settings.AGENT_ACCOUNT}":
+        raise ToolError(f"The agent is logged in as the wrong account. {NEW_LOGIN}")
 
 
 def get_json(*args):

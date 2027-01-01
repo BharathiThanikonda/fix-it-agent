@@ -4,6 +4,7 @@ import pytest
 
 import agent
 import settings
+import tools
 import tracing
 from llm_gemini import Reply, ToolCall
 
@@ -37,9 +38,18 @@ def pretend_model(monkeypatch, tmp_path):
         return chats[-1]
 
     monkeypatch.setattr(agent, "Chat", make_chat)
+    monkeypatch.setattr(agent, "check_login", lambda: None)
     return chats
 
 
 def test_agent_stops_and_still_answers(pretend_model):
     assert agent.investigate("test", ask=lambda question: False) == "My final answer"
     assert pretend_model[0].requests == settings.MAX_STEPS
+
+
+def test_without_its_own_login_the_agent_never_starts(pretend_model, monkeypatch, tmp_path):
+    monkeypatch.setattr(agent, "check_login", tools.check_login)
+    monkeypatch.setattr(settings, "AGENT_LOGIN", tmp_path / "missing")
+    with pytest.raises(tools.ToolError, match="no login file"):
+        agent.investigate("test", ask=lambda question: False)
+    assert pretend_model == []  # no model requests used

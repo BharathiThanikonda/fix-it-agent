@@ -59,6 +59,10 @@ jobs:
           kubectl apply -f k8s/monitoring/prometheus.yaml
           kubectl -n monitoring rollout status deployment/kube-state-metrics --timeout=180s
           kubectl -n monitoring rollout status deployment/prometheus --timeout=180s
+      - name: Give the agent its own limited login
+        run: |
+          kubectl apply -f k8s/agent/access.yaml
+          python make_login.py
       - name: Run the agent tests
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}  # only this step and the check above see the key

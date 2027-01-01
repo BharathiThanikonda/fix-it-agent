@@ -1,0 +1,79 @@
+# The fix-it agent's own login, with only the access it needs.
+# Anything not listed here is refused by Kubernetes. Nothing here can delete
+# anything or read secrets.
+
+# 1. Who: an account for a program, not a person
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fixit-agent
+  namespace: default
+---
+# 2. What: the list of allowed actions. It gives nothing until a binding uses it
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fixit-agent
+rules:
+  # Look at the app
+  - apiGroups: [""]
+    resources: [pods, services, events]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list]
+  # Ask the app's /health page
+  - apiGroups: [""]
+    resources: [pods/proxy, services/proxy]
+    verbs: [get]
+  # Look at a deployment, and change it: undo, restart or memory limit
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, patch]
+---
+# 3. Where: only in the "default" namespace, where the demo app runs
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fixit-agent
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: fixit-agent
+    namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fixit-agent
+---
+# For get_metrics: ask Prometheus questions, and nothing else in "monitoring"
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fixit-agent-metrics
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames: ["prometheus:9090"]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fixit-agent-metrics
+  namespace: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: fixit-agent
+    namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fixit-agent-metrics

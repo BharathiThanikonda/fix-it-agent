@@ -23,7 +23,7 @@ import agent
 import fixes
 import settings
 from eval_cases import BOX, CASES, put
-from tools import get_status
+from tools import ToolError, check_login, get_status
 
 AT_ONCE = 8  # tests to run at the same time
 PREFIX = "eval-"
@@ -117,6 +117,9 @@ def run_case(number):
     output = io.StringIO()
     try:
         kubectl("create", "namespace", settings.NAMESPACE)
+        # The agent gets the same limited access here as for the real app
+        kubectl("create", "rolebinding", "fixit-agent", "--clusterrole=fixit-agent",
+                f"--serviceaccount={settings.AGENT_ACCOUNT}")
         set_up(case)
         with contextlib.redirect_stdout(output):
             answer = agent.investigate(ALERT, ask=approve)
@@ -151,6 +154,10 @@ def main():
     numbers = [int(text) for text in sys.argv[1:]] or list(range(1, len(CASES) + 1))
     if not all(1 <= number <= len(CASES) for number in numbers):
         sys.exit(f"Test numbers go from 1 to {len(CASES)}")
+    try:
+        check_login()
+    except ToolError as error:
+        sys.exit(str(error))
     results = []
     print(f"Model: {settings.MODEL}. Running {len(numbers)} tests, {AT_ONCE} at a time.\n")
     print(f"{'#':>2}  {'test':<38} {'cause':<6} {'action':<7} asked for")

@@ -1,0 +1,20 @@
+# Tells ArgoCD which folder on GitHub to compare with the cluster.
+# When the files on GitHub change, ArgoCD updates the app by itself.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: demo
+  namespace: argocd
+spec:
+  project: default
+  source: # what we want: the files on GitHub
+    repoURL: https://github.com/BharathiThanikonda/fix-it-agent
+    targetRevision: master # the branch
+    path: k8s # only the files directly in this folder, not monitoring/
+  destination: # where it should run: this same cluster
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      # Off: if it were on, ArgoCD would undo the fix-it agent's changes
+      selfHeal: false

@@ -8,3 +8,8 @@ eval_results/
 guide_vectors.json
 guide_vectors.*.tmp
 traces/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*kubeconfig

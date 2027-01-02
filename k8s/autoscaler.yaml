@@ -1,0 +1,22 @@
+# Adds pods when the demo app is busy, and removes them when it's quiet
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: demo
+spec:
+  scaleTargetRef: # what to scale
+    apiVersion: apps/v1
+    kind: Deployment
+    name: demo
+  minReplicas: 2
+  maxReplicas: 5 # never more, so a busy day can't use up the whole machine
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50 # aim for half of the CPU each pod asked for
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60 # wait 1 minute before removing pods. Normally 5

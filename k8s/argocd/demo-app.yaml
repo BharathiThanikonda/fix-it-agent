@@ -14,7 +14,16 @@ spec:
   destination: # where it should run: this same cluster
     server: https://kubernetes.default.svc
     namespace: default
+  # The autoscaler decides how many pods run, so ArgoCD must leave that number alone
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: demo
+      jsonPointers:
+        - /spec/replicas
   syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
     automated:
       # Off: if it were on, ArgoCD would undo the fix-it agent's changes
       selfHeal: false

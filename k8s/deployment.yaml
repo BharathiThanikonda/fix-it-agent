@@ -17,6 +17,9 @@ spec:
           image: demo-app:v1
           ports:
             - containerPort: 8000
+          resources:
+            requests:
+              cpu: 50m         # 5% of one CPU. The autoscaler compares real use with this
           readinessProbe:      # ready for requests? If not, send none
             httpGet:
               path: /health

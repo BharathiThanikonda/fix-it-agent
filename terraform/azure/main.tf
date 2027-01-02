@@ -18,7 +18,7 @@ provider "azurerm" {
 variable "location" {
   description = "Which Azure region to build in"
   type        = string
-  default     = "eastus2"
+  default     = "centralus"
 }
 
 variable "node_count" {
@@ -51,7 +51,7 @@ resource "azurerm_kubernetes_cluster" "fixit" {
   default_node_pool {
     name            = "default"
     node_count      = var.node_count
-    vm_size         = "Standard_D2as_v5" # 2 CPUs, 8 GB memory
+    vm_size         = "Standard_D2as_v6" # 2 CPUs, 8 GB memory. v5 is not allowed on a new account
     os_disk_size_gb = 32
   }
 

@@ -1,6 +1,7 @@
 """Makes the agent's own login file. It lasts 8 hours, then run this again.
 
-Run:  .venv/bin/python make_login.py
+Run:       .venv/bin/python make_login.py
+On Azure:  CLUSTER=azure .venv/bin/python make_login.py
 
 You run this, not the agent. It uses your own login to ask Kubernetes for a
 temporary token for the "fixit-agent" account, which k8s/agent/access.yaml creates.
@@ -18,7 +19,7 @@ HOURS = 8
 
 def kubectl(*args):
     return subprocess.run(
-        ["kubectl", "--context", settings.KUBE_CONTEXT, *args],
+        ["kubectl", *settings.YOUR_LOGIN, "--context", settings.KUBE_CONTEXT, *args],
         capture_output=True, text=True, check=True, timeout=20,
     ).stdout
 

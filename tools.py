@@ -19,7 +19,7 @@ MAX_METRIC_PODS = 5
 MAX_POINTS = 8
 MB = 1024**2
 CLIMBING = "kept climbing to the end, typical of a memory leak"
-NEW_LOGIN = "A person must run: .venv/bin/python make_login.py"
+NEW_LOGIN = f"A person must run: CLUSTER={settings.CLUSTER} .venv/bin/python make_login.py"
 
 
 class ToolError(Exception):

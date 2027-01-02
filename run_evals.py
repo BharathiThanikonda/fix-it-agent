@@ -154,6 +154,8 @@ def main():
     numbers = [int(text) for text in sys.argv[1:]] or list(range(1, len(CASES) + 1))
     if not all(1 <= number <= len(CASES) for number in numbers):
         sys.exit(f"Test numbers go from 1 to {len(CASES)}")
+    if settings.CLUSTER != "kind":
+        sys.exit("The tests break things on purpose, so they only run on the laptop's cluster")
     try:
         check_login()
     except ToolError as error:

@@ -1,0 +1,47 @@
+# Builds the demo app and stores the image on GitHub, where a cloud cluster can download it.
+# Only runs when someone presses "Run workflow" in the Actions tab. It's free
+name: Publish image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Image version
+        default: v1
+        required: true
+
+permissions:
+  contents: read
+  packages: write  # needed to store the image
+
+jobs:
+  publish:
+    name: Build and store
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ inputs.version }}
+      IMAGE: ghcr.io/bharathithanikonda/demo-app
+    steps:
+      - name: Check the version
+        run: |
+          if ! [[ "$VERSION" =~ ^v[0-9]+$ ]]; then
+            echo "Use a version such as v1 or v2"
+            exit 1
+          fi
+      - name: Get the code
+        uses: actions/checkout@v7
+      - name: Build the image
+        run: |
+          docker build --tag "$IMAGE:$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" .
+      - name: Start it and open its health page
+        run: |
+          docker run --detach --name demo-check --publish 8000:8000 "$IMAGE:$VERSION"
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8000/health
+      - name: Store it on GitHub
+        env:
+          TOKEN: ${{ github.token }}  # a temporary key that GitHub makes for this run
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$VERSION"
